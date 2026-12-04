@@ -100,6 +100,59 @@ func TestColdHookRead_StopNewerThanVisitClearsAcknowledgment(t *testing.T) {
 	}
 }
 
+// Restarting a seen session fires SessionStart, which puts it at its prompt
+// with no new output. Clearing the acknowledgment for it fights the shared ack
+// the TUI re-applies each sweep, so the dot alternates idle/waiting on every
+// reload.
+func TestColdHookRead_SessionStartNewerThanVisitKeepsAcknowledgment(t *testing.T) {
+	inst := newIssue2361Instance(t, "test-ack-cold-session-start")
+	inst.tmuxSession.Acknowledge()
+	inst.acknowledgedAt = time.Now().Add(-10 * time.Minute)
+
+	startAt := time.Unix(time.Now().Add(-5*time.Minute).Unix(), 0)
+	writeIssue2361HookFile(t, inst.ID, "waiting", "SessionStart", "owner-session", inst.ProjectPath, startAt)
+
+	if err := inst.UpdateStatus(); err != nil {
+		t.Fatalf("UpdateStatus: %v", err)
+	}
+	if !inst.tmuxSession.IsAcknowledged() {
+		t.Fatal("cold read of a restart's SessionStart cleared the acknowledgment")
+	}
+}
+
+// The watcher path pre-empts the cold read and follows the same rule.
+func TestUpdateHookStatus_FirstHookSessionStartKeepsAcknowledgment(t *testing.T) {
+	for _, tc := range []struct {
+		event    string
+		wantSeen bool
+	}{
+		{"SessionStart", true},
+		{"session_start", true},
+		{"on_session_start", true},
+		{"Stop", false},
+	} {
+		t.Run(tc.event, func(t *testing.T) {
+			inst := newIssue2361Instance(t, "test-ack-first-hook-"+tc.event)
+			inst.tmuxSession.Acknowledge()
+			inst.acknowledgedAt = time.Now().Add(-10 * time.Minute)
+
+			at := time.Now().Add(-5 * time.Minute)
+			inst.UpdateHookStatus(&HookStatus{
+				Status: "waiting", Event: tc.event, SessionID: "owner-session", UpdatedAt: at, ReceivedAt: at,
+			})
+			if got := inst.tmuxSession.IsAcknowledged(); got != tc.wantSeen {
+				t.Fatalf("acknowledged after first %s hook = %v, want %v", tc.event, got, tc.wantSeen)
+			}
+		})
+	}
+}
+
+func TestHookSeenByVisit_NoVisitHasSeenNothing(t *testing.T) {
+	if HookSeenByVisit("SessionStart", time.Now(), time.Time{}, time.Time{}) {
+		t.Fatal("a SessionStart counted as seen without any recorded visit")
+	}
+}
+
 // writeAckHookFile writes a Stop hook record with the given whole-second
 // "ts" and, when receivedAt is set, the handler's sub-second received_at_ns.
 func writeAckHookFile(t *testing.T, inst *Instance, ts, receivedAt time.Time) {
@@ -194,6 +247,31 @@ func TestCodexWaitingFastPath_HookOlderThanVisitKeepsSeen(t *testing.T) {
 	}
 	if got := inst.GetStatusThreadSafe(); got != StatusIdle {
 		t.Fatalf("status = %q for a completion the user already saw, want %q", got, StatusIdle)
+	}
+}
+
+// Restarting a seen Codex session is not a new completion either.
+func TestCodexWaitingFastPath_SessionStartNewerThanVisitKeepsSeen(t *testing.T) {
+	skipIfNoTmuxBinary(t)
+	t.Setenv("HOME", t.TempDir())
+
+	inst := NewInstanceWithTool("codex-ack-restart", t.TempDir(), "codex")
+	if err := inst.tmuxSession.Start("sleep 300"); err != nil {
+		t.Fatalf("tmux start: %v", err)
+	}
+	t.Cleanup(func() { _ = inst.tmuxSession.Kill() })
+	inst.tmuxSession.Acknowledge()
+	inst.acknowledgedAt = time.Now().Add(-time.Minute)
+
+	inst.hookStatus = "waiting"
+	inst.hookEvent = "SessionStart"
+	inst.hookLastUpdate = time.Now().Add(-2 * time.Second)
+
+	if err := inst.UpdateStatus(); err != nil {
+		t.Fatalf("UpdateStatus: %v", err)
+	}
+	if got := inst.GetStatusThreadSafe(); got != StatusIdle {
+		t.Fatalf("status = %q after restarting a seen session, want %q", got, StatusIdle)
 	}
 }
 

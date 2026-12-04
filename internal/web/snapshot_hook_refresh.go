@@ -58,7 +58,7 @@ func applyHookStatusToMenuSession(sess *MenuSession, hs *session.HookStatus, now
 	// as on the cold read: if the TUI missed a running edge, a Stop newer
 	// than the visit is still unseen.
 	acked := sess.Acknowledged && hs != nil &&
-		session.HookPredatesVisit(hs.UpdatedAt, hs.ReceivedAt, sess.AcknowledgedAt)
+		session.HookSeenByVisit(hs.Event, hs.UpdatedAt, hs.ReceivedAt, sess.AcknowledgedAt)
 	out := sessionstatus.Derive(sessionstatus.Input{
 		Tool:              sess.Tool,
 		PriorStatus:       sess.Status,
