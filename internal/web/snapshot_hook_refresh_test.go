@@ -496,6 +496,13 @@ func TestApplyHookStatusToMenuSession_ClaudeStopAfterVisitIsWaiting(t *testing.T
 		t.Fatalf("Stop before the visit: status = %q, want %q", seen.Status, session.StatusIdle)
 	}
 
+	// A restart after the visit is not a new turn.
+	restarted := &MenuSession{ID: "claude-restarted", Tool: "claude", Status: session.StatusIdle, Acknowledged: true, AcknowledgedAt: now.Add(-5 * time.Second)}
+	applyHookStatusToMenuSession(restarted, &session.HookStatus{Status: "waiting", Event: "SessionStart", UpdatedAt: hook.UpdatedAt}, now)
+	if restarted.Status != session.StatusIdle {
+		t.Fatalf("SessionStart after the visit: status = %q, want %q", restarted.Status, session.StatusIdle)
+	}
+
 	// Not seen at all: waiting regardless of the visit time.
 	unread := &MenuSession{ID: "claude-unread", Tool: "claude", Status: session.StatusIdle, AcknowledgedAt: now}
 	applyHookStatusToMenuSession(unread, hook, now)

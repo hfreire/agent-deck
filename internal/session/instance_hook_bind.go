@@ -171,7 +171,7 @@ func (i *Instance) UpdateHookStatus(status *HookStatus) {
 	// rejected foreign event (restoreHook) cannot clear it.
 	if prevHookStatus == "" && status.Status == "waiting" && i.tmuxSession != nil &&
 		!i.acknowledgedAt.IsZero() &&
-		!HookPredatesVisit(status.UpdatedAt, status.ReceivedAt, i.acknowledgedAt) {
+		!HookSeenByVisit(status.Event, status.UpdatedAt, status.ReceivedAt, i.acknowledgedAt) {
 		defer func() {
 			if !rejected {
 				i.tmuxSession.ResetAcknowledged()

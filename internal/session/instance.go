@@ -2665,7 +2665,7 @@ func (i *Instance) updateStatus(pass *StatusUpdatePass, syncMetadata bool) error
 			// always resets, as UpdateHookStatus treats it.
 			needsAnswer := hs.Event == "PermissionRequest" || hs.Event == "Notification"
 			if i.tmuxSession != nil && (hs.Status == "running" ||
-				(hs.Status == "waiting" && (needsAnswer || !HookPredatesVisit(hs.UpdatedAt, hs.ReceivedAt, i.acknowledgedAt)))) {
+				(hs.Status == "waiting" && (needsAnswer || !HookSeenByVisit(hs.Event, hs.UpdatedAt, hs.ReceivedAt, i.acknowledgedAt)))) {
 				i.tmuxSession.ResetAcknowledged()
 			}
 		}
@@ -2764,7 +2764,7 @@ func (i *Instance) updateStatus(pass *StatusUpdatePass, syncMetadata bool) error
 				// it was marked unread since (another TUI, the CLI or web
 				// clears the mark without this instance's visit time).
 				if i.tmuxSession != nil && i.tmuxSession.IsAcknowledged() &&
-					HookPredatesVisit(i.hookLastUpdate, time.Time{}, i.acknowledgedAt) {
+					HookSeenByVisit(i.hookEvent, i.hookLastUpdate, time.Time{}, i.acknowledgedAt) {
 					i.Status = StatusIdle
 				} else {
 					if i.tmuxSession != nil {
@@ -3552,11 +3552,20 @@ func (i *Instance) CaptureLoadedMCPs() {
 	i.LoadedMCPNames = mcpInfo.AllNames()
 }
 
-// HookPredatesVisit reports whether a hook event happened before the user's
-// last visit. The hook "ts" is whole seconds, so without the handler's
-// received time a Stop in the visit's own second counts as newer: a seen turn
-// shown as new beats a new turn shown as seen.
-func HookPredatesVisit(updated, received, visit time.Time) bool {
+// HookSeenByVisit reports whether a "waiting" hook holds nothing new since the
+// user's last visit: it happened before the visit, or it is a SessionStart (a
+// restart back to the prompt, not a finished turn). The hook "ts" is whole
+// seconds, so without the handler's received time a Stop in the visit's own
+// second counts as newer: a seen turn shown as new beats a new turn shown as
+// seen.
+func HookSeenByVisit(event string, updated, received, visit time.Time) bool {
+	if visit.IsZero() {
+		return false
+	}
+	switch strings.ToLower(strings.ReplaceAll(event, "_", "")) {
+	case "sessionstart", "onsessionstart": // Claude/Codex/pi, Hermes
+		return true
+	}
 	if !received.IsZero() {
 		return received.Before(visit)
 	}
